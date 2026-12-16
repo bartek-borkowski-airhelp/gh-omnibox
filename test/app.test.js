@@ -168,6 +168,64 @@ test("rows for old text are dropped when newer text arrived", async () => {
   assert.deepEqual(contents(await latest), ["flex-admin #503"]);
 });
 
+test("picking another repo is remembered for exactly that text", async () => {
+  const { app } = setup({ cached: 1 });
+  app.start();
+  await app.rows("fl");
+  await app.rows("flex");
+  assert.equal(await app.resolve("flex-service"), `${GH}/flex-service`);
+  assert.equal(await app.resolve("flex"), `${GH}/flex-service`);
+  assert.equal(await app.resolve("FLEX 504"), `${GH}/flex-service/pull/504`);
+  assert.deepEqual(contents(await app.rows("flex")), ["flex-service", "flex-admin", "old-flex"]);
+  assert.equal(await app.resolve("fl"), `${GH}/flex-admin`);
+  app.start();
+  await app.rows("flex");
+  await app.resolve("flex-admin");
+  assert.equal(await app.resolve("flex"), `${GH}/flex-admin`);
+});
+
+test("picking with space and opening a pull request is remembered too", async () => {
+  const { app } = setup({ cached: 1 });
+  app.start();
+  await app.rows("flex");
+  await app.rows("flex-service ");
+  await app.rows("flex-service 504");
+  await app.resolve("flex-service 504");
+  assert.equal(await app.resolve("flex"), `${GH}/flex-service`);
+});
+
+test("not remembered: no Enter, typed or pasted full names, the top match", async () => {
+  const { app, local } = setup({ cached: 1 });
+  app.start();
+  await app.rows("flex");
+  await app.rows("flex-service ");
+  app.start();
+  await app.rows("flex-service 504");
+  await app.resolve("flex-service 504");
+  app.start();
+  await app.rows("flex-servic");
+  await app.rows("flex-service");
+  await app.resolve("flex-service");
+  app.start();
+  await app.rows("flex");
+  await app.resolve("flex-admin");
+  assert.equal(local.data.picks, undefined);
+});
+
+test("a full name always opens its own repo", async () => {
+  const { app } = setup({ cached: 1 });
+  app.start();
+  await app.rows("flex-admin");
+  await app.resolve("flex-service");
+  assert.equal(await app.resolve("flex-admin"), `${GH}/flex-admin`);
+});
+
+test("a remembered repo that no longer exists is ignored", async () => {
+  const { app, local } = setup({ cached: 1 });
+  local.data.picks = { Acme: { flex: "gone" } };
+  assert.equal(await app.resolve("flex"), `${GH}/flex-admin`);
+});
+
 test("a cache from another organization is ignored", async () => {
   const { app, local } = setup({ cached: 1 });
   local.data.repos.org = "Other";

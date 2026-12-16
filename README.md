@@ -18,6 +18,22 @@ Firefox add-on. Opens GitHub repositories and pull requests of one organization 
 
 The token is a fine-grained personal access token. Resource owner: the organization. Repository access: all. Permissions: Metadata read, Pull requests read.
 
+## Ranking
+
+| Order | Match | Example |
+|---|---|---|
+| 1 | Exact name | |
+| 2 | Start of the name | `mag`: **mag**ic-number |
+| 3 | Whole text at the start of a later word | `mag`: big-**mag**net |
+| 4 | Every letter starts a word | `mag`: **m**obile-**a**pp-**g**ateway |
+| 5 | Groups of letters that each start a word, fewest groups first | `moap`: **mo**bile-**ap**p |
+| 6 | Whole text inside a word | `mag`: i**mag**e-store |
+| 7 | Scattered letters, fewest outside such groups first | `moap`: **m**uv**o**-**a**stral-**p**lane |
+
+Words split on separators and camelCase. Ties go to the shorter name, then alphabetical order. Archived repositories come last, except on an exact name.
+
+Picking another repository than the top match and pressing Enter is remembered for exactly the typed text. The next pick for the same text replaces it. A full repository name always opens that repository.
+
 ## Data
 
 - The repository list refreshes daily. Saving the settings refreshes it at once.

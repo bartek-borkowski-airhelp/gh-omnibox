@@ -10,6 +10,8 @@ const describe = label => (isFirefox ? label : label.replace(/[&<>"']/g, c => XM
 // Firefox updates this row one keystroke late, so its text stays fixed.
 chrome.omnibox.setDefaultSuggestion({ description: "Enter opens the top match" });
 
+chrome.omnibox.onInputStarted.addListener(() => app.start());
+
 chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
   const rows = await app.rows(text);
   if (rows) suggest(rows.map(({ content, label }) => ({ content, description: describe(label) })));

@@ -11,6 +11,12 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 export function createApp({ local, session, fetch, now = Date.now, delay = wait }) {
   const running = new Map();
   let latest = 0;
+  // Last repository text typed in this address bar session, before any row was picked.
+  let typed = "";
+
+  function start() {
+    typed = "";
+  }
 
   const read = async (area, key) => (await area.get(key))[key];
   const settings = async () => ({ org: "", token: "", ...(await read(local, "settings")) });
@@ -50,6 +56,25 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
     return mayLoad ? refresh().catch(() => []) : [];
   }
 
+  // Ranked matches, with the repository picked earlier for this exact text first.
+  async function findRepos(name, config) {
+    const matches = rankRepos(name, await repos(config));
+    const key = name.toLowerCase();
+    if (matches[0]?.name.toLowerCase() === key) return matches;
+    const picked = (await read(local, "picks"))?.[config.org]?.[key];
+    const found = matches.find(r => r.name === picked);
+    return found ? [found, ...matches.filter(r => r !== found)] : matches;
+  }
+
+  // Remembers `repo` for the typed text when it was picked over the top match.
+  async function learn(from, repo, config) {
+    if (!from || from.toLowerCase() === repo.toLowerCase()) return;
+    const matches = await findRepos(from, config);
+    if (matches[0]?.name === repo || !matches.some(r => r.name === repo)) return;
+    const picks = (await read(local, "picks")) ?? {};
+    await local.set({ picks: { ...picks, [config.org]: { ...picks[config.org], [from.toLowerCase()]: repo } } });
+  }
+
   async function pulls(github, org, repo) {
     const key = `pulls ${org}/${repo}`;
     const cached = await read(session, key);
@@ -70,9 +95,10 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
     const turn = ++latest;
     const outdated = () => turn !== latest;
     const { name, query, number, hasSpace } = parse(text);
+    if (!hasSpace) typed = name;
     const config = await settings();
     const { org, token } = config;
-    const matches = org ? rankRepos(name, await repos(config)) : [];
+    const matches = org ? await findRepos(name, config) : [];
     if (outdated()) return null;
 
     // Firefox hides a row whose content equals the typed text.
@@ -103,6 +129,8 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
 
   async function resolve(text) {
     latest++;
+    const from = typed;
+    typed = "";
     const { name, query, number } = parse(text);
     const config = await settings();
     const { org, token } = config;
@@ -110,8 +138,10 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
     const base = `https://github.com/${encodeURIComponent(org)}`;
     if (!name) return base;
 
-    const repo = rankRepos(name, await repos(config))[0]?.name;
+    const repo = (await findRepos(name, config))[0]?.name;
     if (!repo) return `https://github.com/search?q=${encodeURIComponent(`org:${org} ${name}`)}&type=repositories`;
+    // A picked row carries the full name.
+    if (repo === name) await learn(from, repo, config);
     const repoUrl = `${base}/${encodeURIComponent(repo)}`;
     if (!query) return repoUrl;
     if (number !== null) return `${repoUrl}/pull/${number}`;
@@ -125,5 +155,5 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
     return `${repoUrl}/pulls?q=${encodeURIComponent(`is:pr ${query}`)}`;
   }
 
-  return { rows, resolve, refresh };
+  return { start, rows, resolve, refresh };
 }

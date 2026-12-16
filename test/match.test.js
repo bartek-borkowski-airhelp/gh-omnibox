@@ -14,10 +14,35 @@ test("parse splits name, query and number", () => {
   assert.equal(parse("flex 504 fix").number, null);
 });
 
-test("repo tiers: exact, prefix, word start, substring, scattered", () => {
+test("repo tiers: exact, prefix, later word, initials, groups, inside a word, scattered", () => {
   assert.deepEqual(
-    names("flex", repos("f-l-e-x", "reflex", "claims-flex", "flex-admin", "flex", "billing")),
-    ["flex", "flex-admin", "claims-flex", "reflex", "f-l-e-x"]);
+    names("mag", repos("amp-ray-go", "image-store", "main-grid", "mobile-app-gateway", "big-magnet", "magic-number", "mag", "billing")),
+    ["mag", "magic-number", "big-magnet", "mobile-app-gateway", "main-grid", "image-store", "amp-ray-go"]);
+  assert.deepEqual(names("mag", repos("template-ring", "image-store", "billing")), ["image-store", "template-ring"]);
+  assert.deepEqual(names("mag", repos("tamarag", "image-store")), ["image-store", "tamarag"]);
+});
+
+test("initials beat groups, groups beat stray letters", () => {
+  const list = repos("muvo-astral-plane", "mobile-app");
+  assert.deepEqual(names("map", list), ["muvo-astral-plane", "mobile-app"]);
+  assert.deepEqual(names("moap", list), ["mobile-app", "muvo-astral-plane"]);
+});
+
+test("fewer groups win over more words", () => {
+  const list = repos("mobile-app-playground", "mobile-app-x-gateway-long", "mobile-app");
+  for (const q of ["moap", "mobapp", "mapp"]) assert.equal(names(q, list)[0], "mobile-app", q);
+  assert.equal(names("map", list)[0], "mobile-app-playground");
+});
+
+test("words also split on underscore and camelCase; typed separators are optional", () => {
+  assert.deepEqual(names("mag", repos("mobile_app_gateway")), ["mobile_app_gateway"]);
+  assert.deepEqual(names("mag", repos("image", "MobileAppGateway")), ["MobileAppGateway", "image"]);
+  assert.deepEqual(names("mobile-gateway", repos("mobile-app-gateway")), ["mobile-app-gateway"]);
+  assert.deepEqual(names("-", repos("a-b", "c")), ["a-b"]);
+});
+
+test("scattered: fewest stray letters first", () => {
+  assert.deepEqual(names("moap", repos("xmxoxaxp", "muvo-astral-plane")), ["muvo-astral-plane", "xmxoxaxp"]);
 });
 
 test("a later word start beats an earlier substring", () => {

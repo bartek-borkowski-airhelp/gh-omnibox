@@ -191,8 +191,25 @@ try {
     assert.equal(await ff.url(), "/Acme/billing");
     assert.equal(await ff.tabs(), before + 1);
   });
+  await check("picked repo is remembered", async () => {
+    await ff.type("gh flex"); await ff.key("ArrowDown"); await ff.key("ArrowDown"); await ff.key("Enter");
+    assert.equal(await ff.url(), "/Acme/flex-service");
+    await ff.type("gh flex"); assert.deepEqual(await ff.rows(), [FIRST, "flex-service", "flex-admin"]);
+    await ff.key("Enter"); assert.equal(await ff.url(), "/Acme/flex-service");
+  });
+  await check("repo picked with space, then a pull request, is remembered", async () => {
+    await ff.type("gh fle"); await ff.key("ArrowDown"); await ff.key("ArrowDown");
+    for (const c of " 504") { await ff.key(c); await sleep(60); }
+    await sleep(900); await ff.key("Enter");
+    assert.equal(await ff.url(), "/Acme/flex-service/pull/504");
+    await ff.type("gh fle"); await ff.key("Enter"); assert.equal(await ff.url(), "/Acme/flex-service");
+    await ff.type("gh fl"); await ff.key("Enter"); assert.equal(await ff.url(), "/Acme/flex-admin");
+  });
   await ff.stop();
   ff = await start();
+  await check("picked repo survives the restart", async () => {
+    await ff.type("gh flex"); assert.deepEqual(await ff.rows(), [FIRST, "flex-service", "flex-admin"]);
+  });
   await check("settings survive a restart with the two about:config settings", async () => {
     const seen = await options();
     assert.equal(seen.org, "Acme");

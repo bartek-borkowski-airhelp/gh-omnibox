@@ -22,28 +22,59 @@ function gaps(query, target) {
 
 const isWordStart = (target, at) => at === 0 || /[^a-z0-9]/.test(target[at - 1]);
 
-// Lower is better, null means no match.
-function repoScore(query, target) {
-  if (target === query) return 0;
-  if (target.startsWith(query)) return 1;
-  let at = target.indexOf(query);
-  if (at >= 0) {
-    for (; at >= 0; at = target.indexOf(query, at + 1)) if (isWordStart(target, at)) return 2;
-    return 3;
+// True at each index where a word starts: after a separator, or at a camelCase capital.
+const wordStarts = name => [...name].map((c, i) =>
+  /[a-z0-9]/i.test(c) && (i === 0 || /[^a-z0-9]/i.test(name[i - 1]) || (/[A-Z]/.test(c) && /[a-z0-9]/.test(name[i - 1]))));
+
+// Fewest letters of `query` outside a group, where a group is a run that begins at a word start.
+// With no such letters, also the fewest groups. Infinity when the letters do not appear in order.
+function align(query, target, starts) {
+  const memo = new Map();
+  const better = (a, b) => (a.stray - b.stray || a.groups - b.groups) <= 0 ? a : b;
+  function go(i, from, inGroup) {
+    if (i === query.length) return { stray: 0, groups: 0 };
+    const key = `${i} ${from} ${inGroup}`;
+    if (memo.has(key)) return memo.get(key);
+    let best = { stray: Infinity, groups: Infinity };
+    for (let at = from; at < target.length; at++) {
+      if (target[at] !== query[i]) continue;
+      const joins = inGroup && at === from;
+      const opens = !joins && starts[at];
+      const rest = go(i + 1, at + 1, joins || opens);
+      best = better(best, { stray: rest.stray + (joins || opens ? 0 : 1), groups: rest.groups + (opens ? 1 : 0) });
+    }
+    memo.set(key, best);
+    return best;
   }
-  const skipped = gaps(query, target);
-  return skipped === null ? null : 4 + skipped;
+  return go(0, 0, false);
+}
+
+// [tier, detail], lower is better. null means no match.
+function repoScore(query, name) {
+  const target = name.toLowerCase();
+  const starts = wordStarts(name);
+  if (target === query) return [0, 0];
+  if (target.startsWith(query)) return [1, 0];
+  for (let at = target.indexOf(query); at >= 0; at = target.indexOf(query, at + 1)) if (starts[at]) return [2, 0];
+
+  const letters = query.replace(/[^a-z0-9]/g, "");
+  const { stray, groups } = letters ? align(letters, target, starts) : { stray: Infinity };
+  const initials = [...target].filter((_, i) => starts[i]).join("");
+  if (letters && gaps(letters, initials) !== null) return [3, 0];
+  if (stray === 0) return [4, groups];
+  if (target.includes(query)) return [5, 0];
+  return stray === Infinity ? null : [6, stray];
 }
 
 export function rankRepos(name, repos) {
   const query = name.toLowerCase();
   if (!query) return [];
   return repos
-    .map(repo => ({ repo, score: repoScore(query, repo.name.toLowerCase()) }))
+    .map(repo => ({ repo, score: repoScore(query, repo.name) }))
     .filter(({ score }) => score !== null)
-    .map(x => ({ ...x, last: x.repo.archived && x.score !== 0 ? 1 : 0 }))
+    .map(x => ({ ...x, last: x.repo.archived && x.score[0] !== 0 ? 1 : 0 }))
     .sort((a, b) =>
-      a.last - b.last || a.score - b.score ||
+      a.last - b.last || a.score[0] - b.score[0] || a.score[1] - b.score[1] ||
       a.repo.name.length - b.repo.name.length || a.repo.name.localeCompare(b.repo.name))
     .map(({ repo }) => repo);
 }
