@@ -1,0 +1,9 @@
+{
+  "name": "gh-omnibox",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/match.test.js test/app.test.js",
+    "test:firefox": "node test/firefox.mjs"
+  }
+}
