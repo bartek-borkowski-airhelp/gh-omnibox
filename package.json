@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/match.test.js test/app.test.js",
+    "test": "node --test test/match.test.js test/app.test.js test/browser.test.js",
+    "build:chrome": "node scripts/build-chrome.mjs",
     "test:firefox": "node test/firefox.mjs"
   }
 }

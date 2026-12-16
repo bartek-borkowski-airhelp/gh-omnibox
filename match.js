@@ -66,16 +66,16 @@ function repoScore(query, name) {
   return stray === Infinity ? null : [6, stray];
 }
 
-export function rankRepos(name, repos) {
+export function rankRepos(name, repos, nameOf = repo => repo.name) {
   const query = name.toLowerCase();
   if (!query) return [];
   return repos
-    .map(repo => ({ repo, score: repoScore(query, repo.name) }))
+    .map(repo => ({ repo, score: repoScore(query, nameOf(repo)) }))
     .filter(({ score }) => score !== null)
     .map(x => ({ ...x, last: x.repo.archived && x.score[0] !== 0 ? 1 : 0 }))
     .sort((a, b) =>
       a.last - b.last || a.score[0] - b.score[0] || a.score[1] - b.score[1] ||
-      a.repo.name.length - b.repo.name.length || a.repo.name.localeCompare(b.repo.name))
+      nameOf(a.repo).length - nameOf(b.repo).length || nameOf(a.repo).localeCompare(nameOf(b.repo)))
     .map(({ repo }) => repo);
 }
 

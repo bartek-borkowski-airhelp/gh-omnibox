@@ -7,6 +7,14 @@ const LOOKUP_DELAY = 300;
 const RETRY_AFTER = 60e3;
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const fullName = repo => `${repo.owner}/${repo.name}`;
+
+// Adds the text that identifies each repository: its name, or owner/name when owners share that name.
+function withIds(repos) {
+  const count = new Map();
+  for (const { name } of repos) count.set(name.toLowerCase(), (count.get(name.toLowerCase()) ?? 0) + 1);
+  return repos.map(repo => ({ ...repo, id: count.get(repo.name.toLowerCase()) > 1 ? fullName(repo) : repo.name }));
+}
 
 export function createApp({ local, session, fetch, now = Date.now, delay = wait }) {
   const running = new Map();
@@ -19,7 +27,7 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
   }
 
   const read = async (area, key) => (await area.get(key))[key];
-  const settings = async () => ({ org: "", token: "", ...(await read(local, "settings")) });
+  const readToken = async () => (await read(local, "settings"))?.token ?? "";
 
   // Calls with the same key share one request.
   function once(key, work) {
@@ -27,56 +35,60 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
     return running.get(key);
   }
 
-  function refresh() {
-    return settings().then(({ org, token }) => once(`repos ${org} ${token}`, async () => {
+  async function refresh() {
+    const token = await readToken();
+    return once(`repos ${token}`, async () => {
       try {
-        if (!org || !token) throw new Error("Enter an organization and a token.");
-        const list = await createGithub({ fetch, token, org }).repos();
+        if (!token) throw new Error("Enter a token.");
+        const list = await createGithub({ fetch, token }).repos();
         await local.set({
-          repos: { org, at: now(), list },
-          status: { at: now(), total: list.length, private: list.filter(r => r.private).length },
+          repoList: { at: now(), list },
+          status: {
+            at: now(),
+            total: list.length,
+            private: list.filter(r => r.private).length,
+            owners: [...new Set(list.map(r => r.owner))].sort(),
+          },
         });
         return list;
       } catch (error) {
         await local.set({ status: { at: now(), error: error.message } });
         throw error;
       }
-    }));
+    });
   }
 
   // Cached list when there is one, however old. Empty when nothing can be loaded.
-  async function repos({ org, token }) {
-    const cached = await read(local, "repos");
+  async function loadRepos() {
+    const cached = await read(local, "repoList");
     const status = await read(local, "status");
-    const mayLoad = token && !(status?.error && now() - status.at < RETRY_AFTER);
-    if (cached?.org === org) {
-      if (mayLoad && now() - cached.at > REPOS_TTL) refresh().catch(() => {});
-      return cached.list;
-    }
-    return mayLoad ? refresh().catch(() => []) : [];
+    const mayLoad = !(status?.error && now() - status.at < RETRY_AFTER);
+    if (!cached) return mayLoad ? refresh().catch(() => []) : [];
+    if (mayLoad && now() - cached.at > REPOS_TTL) refresh().catch(() => {});
+    return cached.list;
   }
 
   // Ranked matches, with the repository picked earlier for this exact text first.
-  async function findRepos(name, config) {
-    const matches = rankRepos(name, await repos(config));
+  async function findRepos(name, repos) {
     const key = name.toLowerCase();
-    if (matches[0]?.name.toLowerCase() === key) return matches;
-    const picked = (await read(local, "picks"))?.[config.org]?.[key];
-    const found = matches.find(r => r.name === picked);
+    const matches = rankRepos(name, withIds(repos), key.includes("/") ? fullName : undefined);
+    if (matches[0]?.id.toLowerCase() === key) return matches;
+    const picked = (await read(local, "picks"))?.[key];
+    const found = matches.find(r => fullName(r) === picked);
     return found ? [found, ...matches.filter(r => r !== found)] : matches;
   }
 
   // Remembers `repo` for the typed text when it was picked over the top match.
-  async function learn(from, repo, config) {
-    if (!from || from.toLowerCase() === repo.toLowerCase()) return;
-    const matches = await findRepos(from, config);
-    if (matches[0]?.name === repo || !matches.some(r => r.name === repo)) return;
+  async function learn(from, repo, repos) {
+    if (!from || from.toLowerCase() === repo.id.toLowerCase()) return;
+    const matches = await findRepos(from, repos);
+    if (matches[0]?.id === repo.id || !matches.some(r => r.id === repo.id)) return;
     const picks = (await read(local, "picks")) ?? {};
-    await local.set({ picks: { ...picks, [config.org]: { ...picks[config.org], [from.toLowerCase()]: repo } } });
+    await local.set({ picks: { ...picks, [from.toLowerCase()]: fullName(repo) } });
   }
 
-  async function pulls(github, org, repo) {
-    const key = `pulls ${org}/${repo}`;
+  async function pulls(github, repo) {
+    const key = `pulls ${fullName(repo)}`;
     const cached = await read(session, key);
     if (cached && now() - cached.at <= PULLS_TTL) return cached.list;
     return once(key, async () => {
@@ -87,8 +99,8 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
   }
 
   const pullRow = (repo, { number, title }) => ({
-    content: `${repo} #${number}`,
-    label: `${repo} › #${number}${title ? ` ${title}` : ""}`,
+    content: `${repo.id} #${number}`,
+    label: `${repo.id} › #${number}${title ? ` ${title}` : ""}`,
   });
 
   async function rows(text) {
@@ -96,63 +108,64 @@ export function createApp({ local, session, fetch, now = Date.now, delay = wait 
     const outdated = () => turn !== latest;
     const { name, query, number, hasSpace } = parse(text);
     if (!hasSpace) typed = name;
-    const config = await settings();
-    const { org, token } = config;
-    const matches = org ? await findRepos(name, config) : [];
+    const token = await readToken();
+    const matches = token ? await findRepos(name, await loadRepos()) : [];
     if (outdated()) return null;
 
-    // Firefox hides a row whose content equals the typed text.
-    const repoRow = repo => ({ content: repo.name === name ? `${repo.name}/` : repo.name, label: repo.name });
+    // The browser hides a row whose content equals the typed text.
+    const repoRow = ({ id }) => ({ content: id === name ? `${id}/` : id, label: id });
     if (!hasSpace) return matches.map(repoRow);
     if (!matches.length) return [];
 
-    const repo = matches[0].name;
-    const github = createGithub({ fetch, token, org });
-    const recent = token ? await pulls(github, org, repo).catch(() => []) : [];
+    const repo = matches[0];
+    const github = createGithub({ fetch, token });
+    const recent = await pulls(github, repo).catch(() => []);
     if (outdated()) return null;
-    if (!query) return [repoRow(matches[0]), ...recent.map(p => pullRow(repo, p))];
+    if (!query) return [repoRow(repo), ...recent.map(p => pullRow(repo, p))];
 
     const found = number === null ? rankPulls(query, recent) : recent.filter(p => p.number === number);
     if (found.length) return found.map(p => pullRow(repo, p));
 
-    const untitled = number === null ? [] : [pullRow(repo, { number })];
-    if (!token) return untitled;
     await delay(LOOKUP_DELAY);
     if (outdated()) return null;
     try {
       const remote = number === null ? await github.searchPulls(repo, query) : [await github.pull(repo, number)].filter(Boolean);
       return outdated() ? null : remote.map(p => pullRow(repo, p));
     } catch {
-      return outdated() ? null : untitled;
+      if (outdated()) return null;
+      return number === null ? [] : [pullRow(repo, { number })];
     }
   }
 
+  // URL for Enter, or null when no token is set.
   async function resolve(text) {
     latest++;
     const from = typed;
     typed = "";
     const { name, query, number } = parse(text);
-    const config = await settings();
-    const { org, token } = config;
-    if (!org) return null;
-    const base = `https://github.com/${encodeURIComponent(org)}`;
-    if (!name) return base;
+    const token = await readToken();
+    if (!token) return null;
 
-    const repo = (await findRepos(name, config))[0]?.name;
-    if (!repo) return `https://github.com/search?q=${encodeURIComponent(`org:${org} ${name}`)}&type=repositories`;
-    // A picked row carries the full name.
-    if (repo === name) await learn(from, repo, config);
-    const repoUrl = `${base}/${encodeURIComponent(repo)}`;
+    const repos = await loadRepos();
+    const owners = new Set(repos.map(r => r.owner));
+    const onlyOwner = owners.size === 1 ? [...owners][0] : null;
+    if (!name) return `https://github.com/${onlyOwner ? encodeURIComponent(onlyOwner) : "repos"}`;
+
+    const repo = (await findRepos(name, repos))[0];
+    if (!repo) {
+      const search = onlyOwner ? `user:${onlyOwner} ${name}` : name;
+      return `https://github.com/search?q=${encodeURIComponent(search)}&type=repositories`;
+    }
+    // A picked row carries the full identifier.
+    if (repo.id === name) await learn(from, repo, repos);
+    const repoUrl = `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
     if (!query) return repoUrl;
     if (number !== null) return `${repoUrl}/pull/${number}`;
 
-    if (token) {
-      const github = createGithub({ fetch, token, org });
-      const top = rankPulls(query, await pulls(github, org, repo).catch(() => []))[0]
-        ?? (await github.searchPulls(repo, query).catch(() => []))[0];
-      if (top) return `${repoUrl}/pull/${top.number}`;
-    }
-    return `${repoUrl}/pulls?q=${encodeURIComponent(`is:pr ${query}`)}`;
+    const github = createGithub({ fetch, token });
+    const top = rankPulls(query, await pulls(github, repo).catch(() => []))[0]
+      ?? (await github.searchPulls(repo, query).catch(() => []))[0];
+    return top ? `${repoUrl}/pull/${top.number}` : `${repoUrl}/pulls?q=${encodeURIComponent(`is:pr ${query}`)}`;
   }
 
   return { start, rows, resolve, refresh };

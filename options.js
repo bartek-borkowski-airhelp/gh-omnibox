@@ -9,12 +9,12 @@ function statusText(status) {
   const at = new Date(status.at).toLocaleString();
   if (status.error) return `${at}: ${status.error}`;
   const hint = status.private ? "" : " No private ones: the token may still need an owner's approval.";
-  return `${at}: loaded ${status.total} repositories, ${status.private} private.${hint}`;
+  const from = status.owners?.length ? ` from ${status.owners.join(", ")}` : "";
+  return `${at}: ${status.total} repositories${from}, ${status.private} private.${hint}`;
 }
 
 async function show() {
   const { settings = {}, status } = await local.get(["settings", "status"]);
-  $("org").value = settings.org ?? "";
   $("token").value = "";
   $("token").placeholder = settings.token ? "Saved. Leave empty to keep it." : "";
   $("status").textContent = statusText(status);
@@ -23,7 +23,7 @@ async function show() {
 $("form").addEventListener("submit", async event => {
   event.preventDefault();
   const { settings = {} } = await local.get("settings");
-  await local.set({ settings: { org: $("org").value.trim(), token: $("token").value.trim() || settings.token || "" } });
+  await local.set({ settings: { token: $("token").value.trim() || settings.token || "" } });
   $("status").textContent = "Loading repositories…";
   await app.refresh().catch(() => {});
   await show();

@@ -1,20 +1,19 @@
 import { createApp } from "./app.js";
+import { createPresenter } from "./browser.js";
 
 const app = createApp({ local: chrome.storage.local, session: chrome.storage.session, fetch: (...args) => fetch(...args) });
+const present = createPresenter(chrome.runtime.getURL("").startsWith("moz-extension:"));
 
-// Chrome reads descriptions as XML, Firefox as plain text.
-const isFirefox = chrome.runtime.getURL("").startsWith("moz-extension:");
-const XML = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
-const describe = label => (isFirefox ? label : label.replace(/[&<>"']/g, c => XML[c]));
-
-// Firefox updates this row one keystroke late, so its text stays fixed.
-chrome.omnibox.setDefaultSuggestion({ description: "Enter opens the top match" });
+chrome.omnibox.setDefaultSuggestion({ description: present("", []).first });
 
 chrome.omnibox.onInputStarted.addListener(() => app.start());
 
 chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
   const rows = await app.rows(text);
-  if (rows) suggest(rows.map(({ content, label }) => ({ content, description: describe(label) })));
+  if (!rows) return;
+  const { first, suggestions } = present(text, rows);
+  chrome.omnibox.setDefaultSuggestion({ description: first });
+  suggest(suggestions);
 });
 
 chrome.omnibox.onInputEntered.addListener(async (text, disposition) => {

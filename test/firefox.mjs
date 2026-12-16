@@ -6,13 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { FILES } from "../scripts/build-chrome.mjs";
 
 const FIREFOX = process.env.FIREFOX ?? "/Applications/Firefox.app/Contents/MacOS/firefox";
 const ROOT = path.resolve(import.meta.dirname, "..");
 const ID = "gh-omnibox@local.invalid";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const REPOS = ["flex-service", "flex-admin", "billing"].map(name => ({ name, archived: false, private: true }));
+const REPOS = ["flex-service", "flex-admin", "billing"].map(name => ({ name, owner: { login: "Acme" }, archived: false, private: true }));
 const PULLS = [{ number: 504, title: "Fix argon2 & <b> hashing" }, { number: 503, title: "Bump rails" }];
 const server = http.createServer((req, res) => {
   const send = (status, body) => {
@@ -23,7 +24,7 @@ const server = http.createServer((req, res) => {
   if (req.method === "OPTIONS") return send(200, {});
   if (url.pathname.startsWith("/web/")) return send(200, {});
   if (req.headers.authorization !== "Bearer fake-token") return send(401, {});
-  if (url.pathname === "/orgs/Acme/repos") return send(200, REPOS);
+  if (url.pathname === "/user/repos") return send(200, REPOS);
   if (url.pathname === "/graphql") return send(200, { data: { repository: { pullRequests: { nodes: PULLS } } } });
   if (url.pathname === "/search/issues") return send(200, { items: [{ number: 12, title: "Ancient thing" }] });
   if (url.pathname.endsWith("/pulls/77")) return send(200, { number: 77, title: "Old PR" });
@@ -37,7 +38,7 @@ const addon = path.join(tmp, "addon");
 const profile = path.join(tmp, "profile");
 fs.mkdirSync(addon);
 fs.mkdirSync(profile);
-for (const f of ["manifest.json", "background.js", "app.js", "match.js", "github.js", "options.html", "options.js"]) {
+for (const f of ["manifest.json", ...FILES]) {
   let s = fs.readFileSync(path.join(ROOT, f), "utf8");
   if (f === "github.js") s = s.replace("https://api.github.com", origin);
   if (f === "app.js") s = s.replaceAll("https://github.com", `${origin}/web`);
@@ -142,10 +143,10 @@ async function options(fill) {
   await sleep(500);
   const run = async (script, ...args) => (await ff.cmd("WebDriver:ExecuteScript", { script, args })).value;
   if (fill) {
-    await run(`document.getElementById("org").value = arguments[0]; document.getElementById("token").value = arguments[1]; document.querySelector("button").click();`, ...fill);
+    await run(`document.getElementById("token").value = arguments[0]; document.querySelector("button").click();`, fill);
     await sleep(1200);
   }
-  const seen = await run(`return { org: document.getElementById("org").value, token: document.getElementById("token").value, hint: document.getElementById("token").placeholder, status: document.getElementById("status").textContent }`);
+  const seen = await run(`return { token: document.getElementById("token").value, hint: document.getElementById("token").placeholder, status: document.getElementById("status").textContent }`);
   await ff.cmd("Marionette:SetContext", { value: "chrome" });
   return seen;
 }
@@ -158,10 +159,10 @@ try {
     const all = await ff.js(`return w.gBrowser.tabs.map(t => t.linkedBrowser.currentURI.spec)`);
     assert.ok(all.some(u => u.endsWith("/options.html")), all.join(", "));
   });
-  await check("options: wrong token shows an error", async () => assert.match((await options(["Acme", "wrong"])).status, /rejected the token/));
+  await check("options: wrong token shows an error", async () => assert.match((await options("wrong")).status, /rejected the token/));
   await check("options: good token loads repos and is not shown", async () => {
-    const seen = await options(["Acme", "fake-token"]);
-    assert.match(seen.status, /loaded 3 repositories, 3 private/);
+    const seen = await options("fake-token");
+    assert.match(seen.status, /3 repositories from Acme, 3 private/);
     assert.equal(seen.token, "");
     assert.match(seen.hint, /Saved/);
   });
@@ -179,7 +180,7 @@ try {
   await check("GitHub search fallback", async () => { await ff.type("gh flex ancient"); assert.deepEqual(await ff.rows(), [FIRST, "flex-admin › #12 Ancient thing"]); });
   for (const [text, want] of [
     ["gh flex", "/Acme/flex-admin"], ["gh flex ", "/Acme/flex-admin"], ["gh flex 504", "/Acme/flex-admin/pull/504"],
-    ["gh flex argn", "/Acme/flex-admin/pull/504"], ["gh zzz", "/search?q=org%3AAcme%20zzz&type=repositories"],
+    ["gh flex argn", "/Acme/flex-admin/pull/504"], ["gh zzz", "/search?q=user%3AAcme%20zzz&type=repositories"],
   ]) await check(`Enter on "${text}"`, async () => { await ff.type(text); await ff.key("Enter"); assert.equal(await ff.url(), want); });
   await check("Enter on a highlighted pull request", async () => {
     await ff.type("gh flex "); await ff.key("ArrowDown"); await ff.key("ArrowDown"); await ff.key("ArrowDown"); await ff.key("Enter");
@@ -212,7 +213,6 @@ try {
   });
   await check("settings survive a restart with the two about:config settings", async () => {
     const seen = await options();
-    assert.equal(seen.org, "Acme");
     assert.match(seen.hint, /Saved/);
   });
 } catch (e) { failed++; console.log("FAILED", e.stack); } finally {
